@@ -17,7 +17,7 @@ from google.auth.transport.requests import Request
 
 from .config import Profile
 from .core import EvidenceError, digest, in_property, now, window
-from .normalize import BING_TABLES, bing_rows, google_coverage, google_rows
+from .normalize import BING_TABLES, GOOGLE_SCOPES, bing_rows, google_coverage, google_rows, google_source
 from .store import Store
 
 SCOPE = "https://www.googleapis.com/auth/webmasters.readonly"
@@ -29,7 +29,11 @@ GOOGLE_TABLES = {
     "queries": ["query"],
     "daily": ["date"],
     "page_queries": ["page", "query"],
+    "countries": ["country"],
+    "devices": ["device"],
 }
+DEFAULT_TABLES = ("totals", "pages", "queries")
+AI_TABLES = ("totals", "pages", "daily", "countries", "devices")
 BING_ALLOWED = set(BING_TABLES) | {"GetUserSites", "GetUrlInfo", "GetCrawlIssues"}
 
 
@@ -234,10 +238,12 @@ class Providers:
         return out
 
     def collect_google_table(
-        self, table: str, start: str, end: str, job: str, data_state="final", page_url=None
+        self, table: str, start: str, end: str, job: str, data_state="final", page_url=None, *, source="gsc"
     ) -> dict:
-        if table not in GOOGLE_TABLES or data_state not in ("final", "all"):
+        if source not in GOOGLE_SCOPES or table not in GOOGLE_TABLES or data_state not in ("final", "all"):
             raise EvidenceError("invalid_google_query")
+        if source == "gsc_ai" and table not in AI_TABLES:
+            raise EvidenceError("unsupported_google_ai_request")
         if table == "page_queries" and not in_property(page_url, self.profile.site):
             raise EvidenceError("selected_page_required")
         request = {
@@ -254,6 +260,10 @@ class Providers:
             request["dimensionFilterGroups"] = [
                 {"filters": [{"dimension": "page", "operator": "equals", "expression": page_url}]}
             ]
+        # Keep the implicit overall request byte-compatible with pre-scope checkpoints.
+        if source == "gsc_ai":
+            request["scope"] = GOOGLE_SCOPES[source]
+        google_source(request)
         key = digest({"property": self.profile.site, "table": table, "request": request})
         checkpoint = self.store.checkpoint(job, key) or {"pages": [], "offset": 0}
         if "complete" in checkpoint:
@@ -266,7 +276,9 @@ class Providers:
                     "/webmasters/v3/sites/" + quote(self.profile.site, safe="") + "/searchAnalytics/query",
                     {**request, "rowLimit": 25000, "startRow": offset},
                 )
-                google_rows(raw, request["dimensions"])  # Validate before advancing checkpoint.
+                google_rows(
+                    raw, request["dimensions"], source=source
+                )  # Validate before advancing checkpoint.
                 pages.append(raw)
                 size = len(raw.get("rows", []))
                 offset += size
@@ -280,17 +292,17 @@ class Providers:
         if pages:
             combined.update({k: v for k, v in pages[-1].items() if k != "rows"})
         coverage = google_coverage(
-            combined, exhausted=exhausted, truncated=not exhausted, requested_state=data_state
+            combined, exhausted=exhausted, truncated=not exhausted, requested_state=data_state, source=source
         )
         coverage["job"] = job
         coverage["date_window_is_single_day"] = start == end
         return self.store.put(
-            source="gsc",
+            source=source,
             site=self.profile.site,
             table=table,
             request=request,
             raw={"pages": pages},
-            rows=google_rows(combined, request["dimensions"]),
+            rows=google_rows(combined, request["dimensions"], source=source),
             status=status,
             error=error,
             coverage=coverage,
@@ -303,7 +315,7 @@ class Providers:
         end: str,
         *,
         sources=("gsc", "bing"),
-        tables=("totals", "pages", "queries"),
+        tables=None,
         daily=True,
         resume=None,
         page_url=None,
@@ -325,10 +337,19 @@ class Providers:
 
     def _collect(self, start: str, end: str, *, sources, tables, daily, resume, page_url) -> dict:
         a, b = window(start, end)
-        if (b - a).days > 550 or not set(sources) <= {"gsc", "bing"} or not sources:
+        if (
+            (b - a).days > 550
+            or not set(sources) <= {*GOOGLE_SCOPES, "bing"}
+            or not sources
+            or len(set(sources)) != len(sources)
+        ):
             raise EvidenceError("invalid_collection_scope")
-        if not set(tables) <= GOOGLE_TABLES.keys() or not tables:
+        if tables is None:
+            tables = AI_TABLES if "gsc_ai" in sources else DEFAULT_TABLES
+        if not set(tables) <= GOOGLE_TABLES.keys() or not tables or len(set(tables)) != len(tables):
             raise EvidenceError("invalid_tables")
+        if "gsc_ai" in sources and (a.isoformat() < "2026-05-18" or not set(tables) <= set(AI_TABLES)):
+            raise EvidenceError("unsupported_google_ai_request")
         job = resume or uuid.uuid4().hex
         identity = dict(
             start=start,
@@ -345,7 +366,9 @@ class Providers:
         self.store.checkpoint(job, "identity", identity)
         results = []
         deferred = 0
-        if "gsc" in sources:
+        for source in GOOGLE_SCOPES:
+            if source not in sources:
+                continue
             periods = [(a + timedelta(days=n), a + timedelta(days=n)) for n in range((b - a).days + 1)]
             if not daily:
                 periods = [(a, b)]
@@ -360,7 +383,7 @@ class Providers:
                         continue
                     results.append(
                         self.collect_google_table(
-                            table, left.isoformat(), right.isoformat(), job, page_url=page_url
+                            table, left.isoformat(), right.isoformat(), job, page_url=page_url, source=source
                         )
                     )
         if "bing" in sources:
@@ -406,6 +429,7 @@ class Providers:
             "deferred_google_partitions": deferred,
             "complete": deferred == 0 and bool(results) and all(s["status"] == "available" for s in results),
             "cross_provider_totals_comparable": False,
+            "non_additive_subsets": {"gsc_ai": "gsc"} if "gsc_ai" in sources else {},
         }
         payload["collection_id"] = self.store.artifact("collection", payload)
         return payload

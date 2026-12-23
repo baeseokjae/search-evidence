@@ -38,17 +38,19 @@ URLText = Annotated[str, Field(min_length=1, max_length=4096)]
 class Collect(Inputs):
     start: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$", max_length=10)
     end: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$", max_length=10)
-    sources: list[Literal["gsc", "bing"]] = Field(default=["gsc", "bing"], min_length=1, max_length=2)
-    tables: list[Literal["totals", "pages", "queries", "daily", "page_queries"]] = Field(
-        default=["totals", "pages", "queries"], min_length=1, max_length=5
+    sources: list[Literal["gsc", "gsc_ai", "bing"]] = Field(
+        default=["gsc", "bing"], min_length=1, max_length=3
     )
+    tables: (
+        list[Literal["totals", "pages", "queries", "daily", "page_queries", "countries", "devices"]] | None
+    ) = Field(default=None, min_length=1, max_length=7)
     daily: bool = True
     resume: str | None = Field(None, max_length=128)
     page_url: str | None = Field(None, max_length=4096)
 
 
 class Traffic(Page):
-    source: Literal["gsc", "bing", "ga4", "csv"] = "gsc"
+    source: Literal["gsc", "gsc_ai", "bing", "ga4", "csv"] | None = None
     table: str = Field("pages", max_length=60)
     snapshot_id: str | None = Field(None, pattern=r"^[a-f0-9]{64}$")
     url: str | None = Field(None, max_length=4096)
@@ -97,7 +99,7 @@ SPECS = {
         Collect,
         False,
         True,
-        "Collect read-only Google/Bing reports into private local storage.",
+        "Collect Google/Bing reports privately. gsc includes gsc_ai. Never add them. AI excludes queries and position.",
     ),
     "search_traffic": (Traffic, True, False, "Read one explicit snapshot; missing rows are unknown."),
     "search_compare": (Compare, True, False, "Compare compatible equal-length Google periods."),

@@ -22,6 +22,19 @@ Requests record property, dimensions, search type, aggregation, filters, date
 range and requested data state. Dates use `America/Los_Angeles`; daylight saving
 is handled by the timezone database.
 
+The `gsc` source keeps Google's default `overall` scope. Its `gsc_ai` subset uses
+`type=web` and `scope=generativeAi`. The source and request distinguish their
+snapshots, resumable collections, exports and comparisons. An unavailable AI
+capture has no implied zero. Never sum the two sources. Positive clicks in
+either scope keep the original URL protected.
+
+For existing audit findings, the latest available full-property AI page
+capture can break ties within an existing review tier. The latest pages
+snapshot must cover 28 days ending within the past week, request final data
+and pass aggregation and truncation checks. Pages with at least 100 AI
+impressions and CTR below 1% appear first by descending AI impressions.
+This is an editorial heuristic. It does not establish a quality problem.
+
 Dimension-free totals remain separate from page and query totals. Top-row
 selection, aggregation differences and anonymized queries prevent treating every
 dimension table as a full accounting of the property.

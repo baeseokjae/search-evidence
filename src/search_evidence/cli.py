@@ -24,8 +24,10 @@ def parser() -> argparse.ArgumentParser:
     collect = commands.add_parser("collect")
     collect.add_argument("--start", required=True)
     collect.add_argument("--end", required=True)
-    collect.add_argument("--sources", nargs="+", choices=["gsc", "bing"], default=["gsc", "bing"])
-    collect.add_argument("--tables", nargs="+", default=["totals", "pages", "queries"])
+    collect.add_argument("--sources", nargs="+", choices=["gsc", "gsc_ai", "bing"], default=["gsc", "bing"])
+    collect.add_argument(
+        "--tables", nargs="+", help="AI defaults to totals, pages, daily, countries, devices."
+    )
     collect.add_argument(
         "--aggregate", action="store_true", help="Use a whole-window request instead of daily shards."
     )
@@ -39,7 +41,7 @@ def parser() -> argparse.ArgumentParser:
         sub.add_argument("--limit", type=int, default=50)
         sub.add_argument("--cursor")
         if name == "traffic":
-            sub.add_argument("--source", default="gsc", choices=["gsc", "bing", "ga4", "csv"])
+            sub.add_argument("--source", choices=["gsc", "gsc_ai", "bing", "ga4", "csv"])
             sub.add_argument("--table", default="pages")
             sub.add_argument("--snapshot-id")
             sub.add_argument("--url")

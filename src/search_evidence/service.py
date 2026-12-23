@@ -88,13 +88,15 @@ class Service:
             out["remote"] = Providers(self.profile, self.store).status()
         return out
 
-    def traffic(self, source="gsc", table="pages", snapshot_id=None, limit=50, cursor=None, url=None) -> dict:
+    def traffic(self, source=None, table="pages", snapshot_id=None, limit=50, cursor=None, url=None) -> dict:
         if snapshot_id:
             snapshot = self.store.snapshot(snapshot_id)
             if snapshot["property"] != self.profile.site:
                 raise EvidenceError("snapshot_property_mismatch")
+            if source is not None and source != snapshot["source"]:
+                raise EvidenceError("snapshot_source_mismatch")
         else:
-            snapshots = self.store.snapshots(self.profile.site, source, table)
+            snapshots = self.store.snapshots(self.profile.site, source or "gsc", table)
             if not snapshots:
                 raise EvidenceError("no_snapshot")
             snapshot = snapshots[0]
@@ -112,16 +114,16 @@ class Service:
         a, b = self.store.snapshot(before), self.store.snapshot(after)
         if a["property"] != self.profile.site or b["property"] != self.profile.site:
             raise EvidenceError("snapshot_property_mismatch")
-        if a["source"] != "gsc" or b["source"] != "gsc":
+        if a["source"] not in ("gsc", "gsc_ai") or b["source"] not in ("gsc", "gsc_ai"):
             raise EvidenceError("period_comparison_requires_google_dates")
         if a["status"] != "available" or b["status"] != "available":
             raise EvidenceError("comparison_requires_available_snapshots")
         left, right = a["request"], b["request"]
 
         def identity(r):
-            return {k: v for k, v in r.items() if k not in ("startDate", "endDate")}
+            return {"scope": "overall", **{k: v for k, v in r.items() if k not in ("startDate", "endDate")}}
 
-        if identity(left) != identity(right):
+        if a["source"] != b["source"] or identity(left) != identity(right):
             raise EvidenceError("comparison_conditions_mismatch")
         if any(a["coverage"].get(k) != b["coverage"].get(k) for k in ("aggregation", "timezone")):
             raise EvidenceError("comparison_aggregation_mismatch")
@@ -273,6 +275,8 @@ class Service:
                 "url",
                 "query",
                 "date",
+                "country",
+                "device",
                 "clicks",
                 "impressions",
                 "ctr_fraction",
@@ -296,6 +300,8 @@ class Service:
                             row.get("url"),
                             dims.get("query"),
                             dims.get("date", dims.get("bing_date_raw")),
+                            dims.get("country"),
+                            dims.get("device"),
                             met.get("clicks"),
                             met.get("impressions"),
                             met.get("ctr"),

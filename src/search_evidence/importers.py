@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from .core import EvidenceError, metrics, now, window
-from .normalize import BING_TABLES, bing_rows, google_coverage, google_rows
+from .normalize import BING_TABLES, GOOGLE_SCOPES, bing_rows, google_coverage, google_rows, google_source
 from .store import Store
 
 
@@ -22,7 +22,7 @@ def import_json(store: Store, site: str, path: Path) -> dict:
     ids = []
     if data.get("version") == 2 and isinstance(data.get("sources"), dict):
         for source, value in data["sources"].items():
-            if source not in ("gsc", "bing", "ga4") or not isinstance(value, dict):
+            if source not in (*GOOGLE_SCOPES, "bing", "ga4") or not isinstance(value, dict):
                 continue
             if value.get("status") != "available":
                 ids.append(
@@ -39,7 +39,9 @@ def import_json(store: Store, site: str, path: Path) -> dict:
                     )["id"]
                 )
                 continue
-            if source == "gsc":
+            if source in GOOGLE_SCOPES:
+                if value.get("scope", "overall") != GOOGLE_SCOPES[source]:
+                    raise EvidenceError("google_scope_mismatch")
                 for name, table in value.items():
                     if not isinstance(table, dict) or "rows" not in table:
                         continue
@@ -51,6 +53,9 @@ def import_json(store: Store, site: str, path: Path) -> dict:
                         "dataState": "final",
                         "aggregationType": "auto",
                     }
+                    if source == "gsc_ai":
+                        request["scope"] = value["scope"]
+                    google_source(request)
                     raw = {
                         "rows": table["rows"],
                         "responseAggregationType": table.get("response_aggregation_type"),
@@ -62,10 +67,11 @@ def import_json(store: Store, site: str, path: Path) -> dict:
                             table=name,
                             request=request,
                             raw=raw,
-                            rows=google_rows(raw, request["dimensions"]),
+                            rows=google_rows(raw, request["dimensions"], source=source),
                             observed_at=stamp,
                             coverage=google_coverage(
                                 raw,
+                                source=source,
                                 exhausted=not table["may_be_truncated"],
                                 truncated=table["may_be_truncated"],
                                 imported=True,
@@ -128,17 +134,22 @@ def import_json(store: Store, site: str, path: Path) -> dict:
             req.pop("rowLimit", None)
             req.pop("startRow", None)
             req.setdefault("aggregationType", "auto")
+            source = google_source(req)
             ids.append(
                 store.put(
-                    source="gsc",
+                    source=source,
                     site=site,
                     table=name,
                     request=req,
                     raw=raw,
-                    rows=google_rows(raw, req.get("dimensions", [])),
+                    rows=google_rows(raw, req.get("dimensions", []), source=source),
                     observed_at=stamp,
                     coverage=google_coverage(
-                        raw, exhausted=False, truncated=len(raw.get("rows", [])) >= 25000, imported=True
+                        raw,
+                        source=source,
+                        exhausted=False,
+                        truncated=len(raw.get("rows", [])) >= 25000,
+                        imported=True,
                     ),
                 )["id"]
             )

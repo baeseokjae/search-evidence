@@ -134,6 +134,25 @@ To resume an incomplete collection, repeat its original options and add
 Bing endpoints return their own available window and do not accept these Google
 start/end dates.
 
+### Google Search AI performance
+
+Use `gsc_ai` for the combined AI Overviews and AI Mode subset. The default
+`gsc` web data **already includes those clicks**. Keep the two views separate.
+Use dimension-free totals for site performance. Page totals can differ.
+
+```bash
+search-evidence collect --sources gsc gsc_ai --start 2026-06-01 --end 2026-06-28 --aggregate
+search-evidence traffic --source gsc_ai --table totals
+search-evidence traffic --source gsc_ai --table pages
+```
+
+The same source names work in MCP. When `gsc_ai` is selected, the shared
+default tables are `totals`, `pages`, `daily`, `countries` and `devices`.
+Collect queries separately with `--sources gsc --tables queries`. AI requests
+start on or after 2026-05-18. Google omits AI queries and position.
+See [Google's API reference](https://developers.google.com/webmaster-tools/v1/searchanalytics/query)
+and [review criteria](docs/data-semantics.md#google).
+
 ## Preserve URLs and inspect changes
 
 ```bash

@@ -7,6 +7,7 @@ import tomllib
 from collections import defaultdict
 from datetime import date, datetime, timezone
 from urllib.parse import urljoin
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -227,9 +228,50 @@ def audit_content(store: Store, profile: Profile) -> dict:
     return {"audit_id": store.artifact("audit", payload), **payload}
 
 
+def ai_review_signals(store: Store, site: str) -> dict:
+    """Use only the latest unfiltered four-week page snapshot, never a sum of shards."""
+    snapshots = store.snapshots(site, "gsc_ai", "pages")
+    if not snapshots:
+        return {}
+    latest = snapshots[0]
+    request, coverage = latest["request"], latest["coverage"]
+    if (
+        latest["status"] != "available"
+        or coverage.get("may_be_truncated") is not False
+        or coverage.get("aggregation") != "byPage"
+        or request.get("scope") != "generativeAi"
+        or request.get("dimensions") != ["page"]
+        or request.get("dimensionFilterGroups")
+        or request.get("dataState") != "final"
+    ):
+        return {}
+    try:
+        start, end = (date.fromisoformat(request[k]) for k in ("startDate", "endDate"))
+    except (KeyError, TypeError, ValueError):
+        return {}
+    today = datetime.fromisoformat(now()).astimezone(ZoneInfo("America/Los_Angeles")).date()
+    if (end - start).days != 27 or not 0 <= (today - end).days <= 7:
+        return {}
+    signals = {}
+    for row in store.facts(latest["id"]):
+        m = row["metrics"]
+        if (m["impressions"] or 0) >= 100 and m["ctr"] is not None and m["ctr"] < 0.01:
+            signals[row["url"]] = {
+                "source": "gsc_ai",
+                "snapshot_id": latest["id"],
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "impressions": m["impressions"],
+                "clicks": m["clicks"],
+                "ctr": m["ctr"],
+            }
+    return signals
+
+
 def prioritize(store: Store, profile: Profile, audit_id: str) -> dict:
     audit = store.get_artifact(audit_id, "audit", site=profile.site)
     protected = store.protected(profile.site)
+    signals = ai_review_signals(store, profile.site)
     pages = []
     for page in audit["pages"]:
         if not page["findings"]:
@@ -242,12 +284,20 @@ def prioritize(store: Store, profile: Profile, audit_id: str) -> dict:
                 **page,
                 "protected": is_protected,
                 "priority_tier": tier,
+                "ai_review_signal": signals.get(page.get("url")),
                 "url_action": "keep_url" if is_protected else "review_required",
             }
         )
     return {
         "audit_id": audit_id,
-        "pages": sorted(pages, key=lambda p: (p["priority_tier"], p["file"])),
-        "ordering": "Protected technical issues; protected quality issues; other technical; other quality",
+        "pages": sorted(
+            pages,
+            key=lambda p: (
+                p["priority_tier"],
+                -(p["ai_review_signal"] or {}).get("impressions", 0),
+                p["file"],
+            ),
+        ),
+        "ordering": "Protected technical, protected quality, other technical, other quality. Within a tier, review high AI exposure with low CTR first.",
         "deletion_recommendations": False,
     }
