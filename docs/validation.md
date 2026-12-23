@@ -21,8 +21,9 @@ are intentionally outside the repository.
 | Live deadlines | Loopback socket tests for trickled headers, bodies and chunk framing; truncated responses |
 | Dependencies | Every registry package in `uv.lock`, including platform-specific dependencies |
 
-Run the suite and lint checks from the README. CI covers Linux and macOS with
-Python 3.12/3.13. Fake transports test failure paths without consuming API quotas.
+Run the suite and lint checks from the README. CI tests Python 3.12 and 3.13
+on Ubuntu. To check macOS compatibility, run the same commands on a Mac.
+Fake transports test failure paths without consuming API quotas.
 
 ## Private integration procedure
 

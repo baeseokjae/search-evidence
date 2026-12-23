@@ -34,9 +34,9 @@ request indexing, delete URLs, or predict AdSense approval.
 
 ## Install
 
-Requires Python 3.12+ and Linux or macOS. Development and integration checks run
-on Linux; macOS is included in CI. Windows is not supported because collection
-leases use POSIX file locks.
+Use Python 3.12+ on Linux or macOS. CI runs on Ubuntu with Python 3.12 and
+3.13. You can check macOS compatibility locally. Windows is unsupported
+because collection leases use POSIX file locks.
 
 ```bash
 uv sync --locked
